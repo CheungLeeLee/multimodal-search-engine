@@ -1,5 +1,13 @@
+"""
+Streamlit Web Application for Multimodal Search Engine
+Part 3: Web Interface Implementation
+
+This module provides a web interface for the multimodal search engine using Streamlit.
+"""
+
 import streamlit as st
 import os
+import sys
 import pandas as pd
 import numpy as np
 import pickle
@@ -10,6 +18,12 @@ from transformers import CLIPProcessor, CLIPModel
 import warnings
 warnings.filterwarnings('ignore')
 
+# Add src directory to path
+sys.path.append(os.path.join(os.path.dirname(__file__), '..', 'src'))
+
+from search_engine import MultimodalSearchEngine
+from utils import load_real_image, create_similarity_plot, format_search_results
+
 # Set page config
 st.set_page_config(
     page_title="Multimodal Search Engine",
@@ -18,7 +32,7 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
-# Custom CSS for better styling - Fixed color contrast issues
+# Custom CSS for better styling
 st.markdown("""
 <style>
 .main-header {
@@ -38,23 +52,23 @@ st.markdown("""
     padding: 0.5rem;
     border-radius: 0.5rem;
     margin: 0.5rem 0;
-    color: #333333; /* Added for better contrast */
+    color: #333333;
 }
 .tech-info {
     background-color: #e8f4fd;
     padding: 1rem;
     border-radius: 0.5rem;
     border-left: 4px solid #1f77b4;
-    color: #333333; /* Added for better contrast */
+    color: #333333;
 }
 .tech-info h3 {
     color: #1f77b4;
 }
 .tech-info ul {
-    color: #333333; /* Added for better contrast */
+    color: #333333;
 }
 .tech-info p {
-    color: #333333; /* Added for better contrast */
+    color: #333333;
 }
 .footer {
     text-align: center; 
@@ -68,155 +82,39 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 @st.cache_resource
-def load_model_and_data():
-    """Load CLIP model and preprocessed dataset"""
+def load_search_engine():
+    """Load the multimodal search engine with caching"""
     try:
         # Try different possible locations for the embeddings file
         possible_paths = [
             'flickr8k_embeddings.pkl',
             './flickr8k_embeddings.pkl',
+            '../flickr8k_embeddings.pkl',
             r'C:\Users\Admin\Documents\Search Engine\flickr8k_embeddings.pkl'
         ]
         
-        dataset = None
+        dataset_path = None
         for path in possible_paths:
             if os.path.exists(path):
-                with open(path, 'rb') as f:
-                    dataset = pickle.load(f)
-                st.success(f"Dataset loaded from: {path}")
+                dataset_path = path
+                st.success(f"Dataset found at: {path}")
                 break
         
-        if dataset is None:
-            st.error("Dataset file 'flickr8k_embeddings.pkl' not found! Please run Parts 1 and 2 first.")
-            return None, None, None, None, None
+        if dataset_path is None:
+            st.error("Dataset file 'flickr8k_embeddings.pkl' not found! Please run data preprocessing first.")
+            return None, None
         
-        # Set device
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-        
-        # Load CLIP model
-        model_name = dataset['model_info']['model_name']
-        model = CLIPModel.from_pretrained(model_name)
-        processor = CLIPProcessor.from_pretrained(model_name)
-        model = model.to(device)
-        model.eval()
+        # Initialize search engine
+        search_engine = MultimodalSearchEngine(dataset_path)
         
         # Define images path
         images_path = r"C:\Users\Admin\Documents\Search Engine\Flickr8k\Images"
         
-        return model, processor, dataset, device, images_path
+        return search_engine, images_path
         
     except Exception as e:
-        st.error(f"Error loading model or data: {e}")
-        return None, None, None, None, None
-
-def load_real_image(image_name, images_path):
-    """Load a real image from the dataset"""
-    try:
-        image_path = os.path.join(images_path, image_name)
-        if os.path.exists(image_path):
-            return Image.open(image_path).convert('RGB')
-        else:
-            # Create placeholder if image not found
-            placeholder = Image.new('RGB', (300, 200), color=(200, 200, 200))
-            draw = ImageDraw.Draw(placeholder)
-            try:
-                font = ImageFont.truetype("arial.ttf", 16)
-            except:
-                font = ImageFont.load_default()
-            draw.text((10, 90), f"Image not found:\n{image_name}", fill=(50, 50, 50), font=font)
-            return placeholder
-    except Exception as e:
-        st.error(f"Error loading image {image_name}: {e}")
-        # Return error placeholder
-        placeholder = Image.new('RGB', (300, 200), color=(255, 200, 200))
-        draw = ImageDraw.Draw(placeholder)
-        try:
-            font = ImageFont.load_default()
-        except:
-            font = None
-        if font:
-            draw.text((10, 90), f"Error loading:\n{image_name}", fill=(100, 0, 0), font=font)
-        return placeholder
-
-def embed_text_query(query_text, model, processor, device):
-    """Embed a text query using CLIP"""
-    with torch.no_grad():
-        inputs = processor(text=[query_text], return_tensors="pt", 
-                         padding=True, truncation=True, max_length=77)
-        inputs = {k: v.to(device) for k, v in inputs.items()}
-        
-        text_features = model.get_text_features(**inputs)
-        text_features = text_features / text_features.norm(dim=-1, keepdim=True)
-        
-        return text_features.cpu().numpy()[0]
-
-def embed_image_query(image, model, processor, device):
-    """Embed an image query using CLIP"""
-    with torch.no_grad():
-        inputs = processor(images=image, return_tensors="pt")
-        inputs = {k: v.to(device) for k, v in inputs.items()}
-        
-        image_features = model.get_image_features(**inputs)
-        image_features = image_features / image_features.norm(dim=-1, keepdim=True)
-        
-        return image_features.cpu().numpy()[0]
-
-def compute_cosine_similarity(query_embedding, embeddings_matrix):
-    """Compute cosine similarity between query and embeddings"""
-    similarities = np.dot(embeddings_matrix, query_embedding)
-    return similarities
-
-def search_images_by_text(query_text, model, processor, dataset, device, top_k=5):
-    """Search for images using text query"""
-    # Embed the query
-    query_embedding = embed_text_query(query_text, model, processor, device)
-    
-    # Calculate similarities with all unique images
-    similarities = compute_cosine_similarity(query_embedding, dataset['unique_image_embeddings'])
-    
-    # Get top-k results
-    top_indices = np.argsort(similarities)[::-1][:top_k]
-    top_similarities = similarities[top_indices]
-    
-    # Collect results
-    results = {
-        'query': query_text,
-        'top_indices': top_indices,
-        'top_similarities': top_similarities,
-        'top_images': [dataset['unique_images'][idx] for idx in top_indices],
-        'top_captions': []
-    }
-    
-    # Find captions for each top image
-    for img_name in results['top_images']:
-        img_captions = [dataset['texts'][i] for i, name in enumerate(dataset['image_names']) 
-                       if name == img_name]
-        results['top_captions'].append(img_captions)
-    
-    return results
-
-def search_texts_by_image(image, model, processor, dataset, device, top_k=5):
-    """Search for text descriptions using image query"""
-    # Embed the image
-    query_embedding = embed_image_query(image, model, processor, device)
-    
-    # Calculate similarities with all text embeddings
-    similarities = compute_cosine_similarity(query_embedding, dataset['text_embeddings'])
-    
-    # Get top-k results
-    top_indices = np.argsort(similarities)[::-1][:top_k]
-    top_similarities = similarities[top_indices]
-    
-    # Collect results
-    results = {
-        'query_type': 'image',
-        'top_indices': top_indices,
-        'top_similarities': top_similarities,
-        'top_texts': [dataset['texts'][idx] for idx in top_indices],
-        'top_images': [dataset['image_names'][idx] for idx in top_indices]
-    }
-    
-    return results
+        st.error(f"Error loading search engine: {e}")
+        return None, None
 
 def display_text_to_image_results(results, images_path):
     """Display text-to-image search results with REAL images"""
@@ -236,7 +134,6 @@ def display_text_to_image_results(results, images_path):
             
             # Load and display REAL image
             real_image = load_real_image(img_name, images_path)
-            # Fixed: Replaced use_column_width with use_container_width
             st.image(real_image, caption=f"Image: {img_name}", use_container_width=True)
         
         with col2:
@@ -255,7 +152,6 @@ def display_image_to_text_results(results, uploaded_image):
     
     with col1:
         st.markdown("**Query Image:**")
-        # Fixed: Replaced use_column_width with use_container_width
         st.image(uploaded_image, caption="Uploaded Image", use_container_width=True)
     
     with col2:
@@ -292,23 +188,23 @@ def main():
     </div>
     """, unsafe_allow_html=True)
     
-    # Load model and data
-    model, processor, dataset, device, images_path = load_model_and_data()
+    # Load search engine
+    search_engine, images_path = load_search_engine()
     
-    if model is None:
+    if search_engine is None:
         st.stop()
     
     # Sidebar with dataset info
     with st.sidebar:
         st.header("📊 Dataset Information")
-        st.write(f"**Total Images:** {len(dataset['unique_images'])}")
-        st.write(f"**Total Captions:** {len(dataset['texts'])}")
-        st.write(f"**Embedding Dimension:** {dataset['model_info']['embedding_dim']}")
-        st.write(f"**Device:** {device}")
-        st.write(f"**Model:** {dataset['model_info']['model_name']}")
+        st.write(f"**Total Images:** {len(search_engine.dataset['unique_images'])}")
+        st.write(f"**Total Captions:** {len(search_engine.dataset['texts'])}")
+        st.write(f"**Embedding Dimension:** {search_engine.dataset['model_info']['embedding_dim']}")
+        st.write(f"**Device:** {search_engine.device}")
+        st.write(f"**Model:** {search_engine.dataset['model_info']['model_name']}")
         
         # Check if using real data
-        if len(dataset['unique_images']) > 100:  # Real dataset should have thousands
+        if len(search_engine.dataset['unique_images']) > 100:  # Real dataset should have thousands
             st.success("✓ Using real Flickr8k dataset")
         else:
             st.warning("⚠️ Using sample data")
@@ -361,9 +257,7 @@ def main():
             if text_query:
                 with st.spinner("Searching for similar images..."):
                     try:
-                        results = search_images_by_text(
-                            text_query, model, processor, dataset, device, top_k
-                        )
+                        results = search_engine.search_images_by_text(text_query, top_k)
                         display_text_to_image_results(results, images_path)
                     except Exception as e:
                         st.error(f"Error during search: {e}")
@@ -389,9 +283,7 @@ def main():
                 if st.button("🔍 Find Similar Descriptions", type="primary"):
                     with st.spinner("Analyzing image and finding similar descriptions..."):
                         try:
-                            results = search_texts_by_image(
-                                image, model, processor, dataset, device, top_k
-                            )
+                            results = search_engine.search_texts_by_image(image, top_k)
                             display_image_to_text_results(results, image)
                         except Exception as e:
                             st.error(f"Error during image analysis: {e}")

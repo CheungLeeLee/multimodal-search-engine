@@ -1,5 +1,13 @@
+"""
+Gradio Web Application for Multimodal Search Engine
+Part 3: Web Interface Implementation
+
+This module provides a web interface for the multimodal search engine using Gradio.
+"""
+
 import gradio as gr
 import os
+import sys
 import pandas as pd
 import numpy as np
 import pickle
@@ -10,120 +18,72 @@ from transformers import CLIPProcessor, CLIPModel
 import warnings
 warnings.filterwarnings('ignore')
 
-class MultimodalSearchEngine:
-    def __init__(self):
-        self.model = None
-        self.processor = None
-        self.dataset = None
-        self.device = None
-        self.load_model_and_data()
+# Add src directory to path
+sys.path.append(os.path.join(os.path.dirname(__file__), '..', 'src'))
+
+from search_engine import MultimodalSearchEngine
+from utils import create_similarity_plot, format_search_results
+
+class GradioMultimodalSearchEngine:
+    """Gradio wrapper for the multimodal search engine."""
     
-    def load_model_and_data(self):
-        """Load CLIP model and preprocessed dataset"""
+    def __init__(self, dataset_file='flickr8k_embeddings.pkl'):
+        """Initialize the Gradio search engine."""
+        self.dataset_file = dataset_file
+        self.search_engine = None
+        self.load_search_engine()
+    
+    def load_search_engine(self):
+        """Load the multimodal search engine."""
         try:
-            # Load the saved dataset
-            with open('flickr8k_embeddings.pkl', 'rb') as f:
-                self.dataset = pickle.load(f)
+            # Try different possible locations for the embeddings file
+            possible_paths = [
+                'flickr8k_embeddings.pkl',
+                './flickr8k_embeddings.pkl',
+                '../flickr8k_embeddings.pkl',
+                r'C:\Users\Admin\Documents\Search Engine\flickr8k_embeddings.pkl'
+            ]
             
-            # Set device
-            self.device = "cuda" if torch.cuda.is_available() else "cpu"
+            dataset_path = None
+            for path in possible_paths:
+                if os.path.exists(path):
+                    dataset_path = path
+                    print(f"Dataset found at: {path}")
+                    break
             
-            # Load CLIP model
-            model_name = self.dataset['model_info']['model_name']
-            self.model = CLIPModel.from_pretrained(model_name)
-            self.processor = CLIPProcessor.from_pretrained(model_name)
-            self.model = self.model.to(self.device)
-            self.model.eval()
+            if dataset_path is None:
+                raise FileNotFoundError("Dataset file 'flickr8k_embeddings.pkl' not found!")
             
-            print(f"Model loaded successfully on {self.device}")
+            # Initialize search engine
+            self.search_engine = MultimodalSearchEngine(dataset_path)
+            print("Search engine loaded successfully!")
             
-        except FileNotFoundError:
-            raise FileNotFoundError("Dataset file 'flickr8k_embeddings.pkl' not found! Please run Parts 1 and 2 first.")
         except Exception as e:
-            raise Exception(f"Error loading model or data: {e}")
-    
-    def embed_text_query(self, query_text):
-        """Embed a text query using CLIP"""
-        with torch.no_grad():
-            inputs = self.processor(text=[query_text], return_tensors="pt", 
-                                 padding=True, truncation=True, max_length=77)
-            inputs = {k: v.to(self.device) for k, v in inputs.items()}
-            
-            text_features = self.model.get_text_features(**inputs)
-            text_features = text_features / text_features.norm(dim=-1, keepdim=True)
-            
-            return text_features.cpu().numpy()[0]
-    
-    def embed_image_query(self, image):
-        """Embed an image query using CLIP"""
-        with torch.no_grad():
-            inputs = self.processor(images=image, return_tensors="pt")
-            inputs = {k: v.to(self.device) for k, v in inputs.items()}
-            
-            image_features = self.model.get_image_features(**inputs)
-            image_features = image_features / image_features.norm(dim=-1, keepdim=True)
-            
-            return image_features.cpu().numpy()[0]
-    
-    def compute_cosine_similarity(self, query_embedding, embeddings_matrix):
-        """Compute cosine similarity between query and embeddings"""
-        similarities = np.dot(embeddings_matrix, query_embedding)
-        return similarities
+            print(f"Error loading search engine: {e}")
+            raise
     
     def search_images_by_text(self, query_text, top_k=5):
-        """Search for images using text query"""
+        """Search for images using text query with Gradio interface."""
         if not query_text or not query_text.strip():
             return "Please enter a search query!", None
         
         try:
-            # Embed the query
-            query_embedding = self.embed_text_query(query_text)
-            
-            # Calculate similarities with all unique images
-            similarities = self.compute_cosine_similarity(query_embedding, self.dataset['unique_image_embeddings'])
-            
-            # Get top-k results
-            top_indices = np.argsort(similarities)[::-1][:top_k]
-            top_similarities = similarities[top_indices]
+            # Perform search
+            results = self.search_engine.search_images_by_text(query_text, top_k)
             
             # Format results
-            results_text = f"🔍 Search Results for: '{query_text}'\n\n"
+            results_text = format_search_results(results)
             
-            for idx, (img_idx, similarity) in enumerate(zip(top_indices, top_similarities)):
-                img_name = self.dataset['unique_images'][img_idx]
-                
-                # Find captions for this image
-                img_captions = [self.dataset['texts'][i] for i, name in enumerate(self.dataset['image_names']) 
-                               if name == img_name]
-                
-                results_text += f"#{idx+1}. {img_name} (Similarity: {similarity:.4f})\n"
-                results_text += "Associated Captions:\n"
-                for i, caption in enumerate(img_captions[:3]):  # Show max 3 captions
-                    results_text += f"  • {caption}\n"
-                results_text += "\n"
+            # Create similarity plot
+            plot = create_similarity_plot(results['top_similarities'], query_text, 'bar')
             
-            # Create a summary visualization
-            fig, ax = plt.subplots(1, 1, figsize=(10, 6))
-            ax.bar(range(len(top_similarities)), top_similarities, color='skyblue', alpha=0.7)
-            ax.set_xlabel('Rank')
-            ax.set_ylabel('Similarity Score')
-            ax.set_title(f'Top {len(top_similarities)} Search Results for: "{query_text}"')
-            ax.set_xticks(range(len(top_similarities)))
-            ax.set_xticklabels([f'#{i+1}' for i in range(len(top_similarities))])
-            
-            # Add value labels on bars
-            for i, v in enumerate(top_similarities):
-                ax.text(i, v + 0.01, f'{v:.3f}', ha='center', va='bottom')
-            
-            plt.tight_layout()
-            
-            return results_text, fig
+            return results_text, plot
             
         except Exception as e:
             return f"Error during search: {e}", None
     
     def search_texts_by_image(self, image, top_k=5):
-        """Search for text descriptions using image query"""
+        """Search for text descriptions using image query with Gradio interface."""
         if image is None:
             return "Please upload an image!", None
         
@@ -132,54 +92,29 @@ class MultimodalSearchEngine:
             if not isinstance(image, Image.Image):
                 image = Image.fromarray(image).convert('RGB')
             
-            # Embed the image
-            query_embedding = self.embed_image_query(image)
-            
-            # Calculate similarities with all text embeddings
-            similarities = self.compute_cosine_similarity(query_embedding, self.dataset['text_embeddings'])
-            
-            # Get top-k results
-            top_indices = np.argsort(similarities)[::-1][:top_k]
-            top_similarities = similarities[top_indices]
+            # Perform search
+            results = self.search_engine.search_texts_by_image(image, top_k)
             
             # Format results
-            results_text = f"🔍 Most Similar Text Descriptions:\n\n"
+            results_text = format_search_results(results)
             
-            for idx, (text_idx, similarity) in enumerate(zip(top_indices, top_similarities)):
-                text = self.dataset['texts'][text_idx]
-                img_name = self.dataset['image_names'][text_idx]
-                
-                results_text += f"#{idx+1}. (Similarity: {similarity:.4f})\n"
-                results_text += f"Description: {text}\n"
-                results_text += f"From image: {img_name}\n\n"
+            # Create similarity plot
+            plot = create_similarity_plot(results['top_similarities'], "Uploaded Image", 'horizontal')
             
-            # Create a summary visualization
-            fig, ax = plt.subplots(1, 1, figsize=(10, 6))
-            ax.barh(range(len(top_similarities)), top_similarities, color='lightcoral', alpha=0.7)
-            ax.set_ylabel('Rank')
-            ax.set_xlabel('Similarity Score')
-            ax.set_title(f'Top {len(top_similarities)} Text Matches for Uploaded Image')
-            ax.set_yticks(range(len(top_similarities)))
-            ax.set_yticklabels([f'#{i+1}' for i in range(len(top_similarities))])
-            
-            # Add value labels on bars
-            for i, v in enumerate(top_similarities):
-                ax.text(v + 0.01, i, f'{v:.3f}', ha='left', va='center')
-            
-            plt.gca().invert_yaxis()  # Invert y-axis to show #1 at top
-            plt.tight_layout()
-            
-            return results_text, fig
+            return results_text, plot
             
         except Exception as e:
             return f"Error during image analysis: {e}", None
 
-# Initialize the search engine
-search_engine = MultimodalSearchEngine()
-
-# Define the Gradio interface
 def create_gradio_app():
-    """Create and configure the Gradio application"""
+    """Create and configure the Gradio application."""
+    
+    # Initialize search engine
+    try:
+        search_engine = GradioMultimodalSearchEngine()
+    except Exception as e:
+        print(f"Failed to initialize search engine: {e}")
+        return None
     
     # Custom CSS
     custom_css = """
@@ -219,11 +154,11 @@ def create_gradio_app():
             with gr.Column(scale=1):
                 gr.Markdown(f"""
                 ### 📊 Dataset Information
-                - **Total Images:** {len(search_engine.dataset['unique_images'])}
-                - **Total Captions:** {len(search_engine.dataset['texts'])}
-                - **Embedding Dimension:** {search_engine.dataset['model_info']['embedding_dim']}
-                - **Device:** {search_engine.device}
-                - **Model:** {search_engine.dataset['model_info']['model_name']}
+                - **Total Images:** {len(search_engine.search_engine.dataset['unique_images'])}
+                - **Total Captions:** {len(search_engine.search_engine.dataset['texts'])}
+                - **Embedding Dimension:** {search_engine.search_engine.dataset['model_info']['embedding_dim']}
+                - **Device:** {search_engine.search_engine.device}
+                - **Model:** {search_engine.search_engine.dataset['model_info']['model_name']}
                 """)
         
         # Main tabs
@@ -333,12 +268,20 @@ def create_gradio_app():
     
     return demo
 
-# Create and launch the app
-if __name__ == "__main__":
+def main():
+    """Main function to launch the Gradio app."""
     demo = create_gradio_app()
+    
+    if demo is None:
+        print("Failed to create Gradio app. Please check your setup.")
+        return
+    
     demo.launch(
         server_name="0.0.0.0",
         server_port=7860,
         share=False,  # Set to True if you want to create a public link
         debug=True
     )
+
+if __name__ == "__main__":
+    main()

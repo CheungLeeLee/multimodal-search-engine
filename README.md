@@ -81,33 +81,43 @@ This multimodal search engine showcases several advanced AI and software enginee
 4. **Download dataset** (Flickr8k - not included in repo)
    - Download Flickr8k dataset from the official source
    - Place in `Flickr8k/` directory
-   - Run data preprocessing: `python part1_data_preprocessing.py`
+   - Run data preprocessing: `python src/data_preprocessing.py`
 
 5. **Launch the application**
    ```bash
    # Option 1: Streamlit (Recommended)
-   streamlit run part3_streamlit_app.py
+   streamlit run apps/streamlit_app.py
    
    # Option 2: Gradio
-   python part3_gradio_app.py
+   python apps/gradio_app.py
    ```
 
 ## 📁 Project Structure
 
 ```
 multimodal-search-engine/
-├── part1_data_preprocessing.py      # Data preprocessing and embedding generation
-├── part2_search_implementation.py   # Core search algorithms
-├── part3_streamlit_app.py           # Streamlit web application
-├── part3_gradio_app.py              # Gradio web application
-├── requirements.txt                 # Python dependencies
-├── deployment_guide.py              # Deployment utilities
-├── README.md                        # This file
-├── .gitignore                       # Git ignore rules
-├── Dockerfile                       # Docker configuration
-└── examples/                        # Example queries and demos
-    ├── sample_queries.txt
-    └── demo_images/
+├── src/                            # Source code
+│   ├── data_preprocessing.py       # Part 1: Data preprocessing and embedding generation
+│   ├── search_engine.py            # Part 2: Core search algorithms
+│   └── utils.py                    # Utility functions
+├── apps/                           # Web applications
+│   ├── streamlit_app.py           # Streamlit web application
+│   └── gradio_app.py              # Gradio web application
+├── notebooks/                      # Jupyter notebooks (development)
+│   ├── part1_data_preprocessing.ipynb
+│   ├── part2_search_implementation.ipynb
+│   └── part3_web_interface.ipynb
+├── examples/                       # Example queries and demos
+│   ├── sample_queries.txt
+│   └── README.md
+├── docs/                          # Documentation
+│   ├── deployment_guide.md
+│   └── project_summary.md
+├── requirements.txt               # Python dependencies
+├── Dockerfile                    # Docker configuration
+├── .gitignore                    # Git ignore rules
+├── LICENSE                       # MIT License
+└── README.md                     # This file
 ```
 
 ## 🔍 How It Works
@@ -168,7 +178,7 @@ Try these example searches to see the system in action:
 
 ### Local Development
 ```bash
-streamlit run part3_streamlit_app.py
+streamlit run apps/streamlit_app.py
 ```
 
 ### Docker Deployment
@@ -179,7 +189,7 @@ docker run -p 8501:8501 multimodal-search
 
 ### Cloud Deployment
 - Compatible with Heroku, AWS, Google Cloud
-- See `deployment_guide.py` for detailed instructions
+- See `docs/deployment_guide.md` for detailed instructions
 
 ## 🤝 Contributing
 
